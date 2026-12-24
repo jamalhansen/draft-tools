@@ -1,4 +1,4 @@
-"""letter: check a newsletter letter, preview it, copy it for beehiiv, and file it once it is sent."""
+"""letter: start one from a post, check it, preview it, copy it for beehiiv, and file it once it is sent."""
 
 import html
 import re
@@ -9,7 +9,7 @@ import webbrowser
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import urljoin, urlsplit, urlunsplit
@@ -22,6 +22,7 @@ from local_first_common.obsidian import parse_frontmatter, parse_frontmatter_tex
 from local_first_common.tracking import timed_run
 from markdown_it import MarkdownIt
 
+from .from_post import Post, letter_note, published_posts, this_week
 from .outline import parse_note, set_frontmatter_value
 from .prose import TOOL, CheckError, check_text, report
 from .save import save
@@ -30,6 +31,7 @@ VAULT = "~/vaults/BrainSync"
 SITE = "https://jamalhansen.beehiiv.com"
 EDITOR = "https://app.beehiiv.com/"
 BLOG = "https://jamalhansen.com"
+SITE_REPO = "~/projects/jamalhansen.com"
 FIRST_LETTER = date(2026, 3, 1)  # pages before this are the old SQL emails, which have no letter note
 SITEMAP_NS = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9"}
 IMAGE = re.compile(r"!\[[^\]\n]*\]\((?!https?:)([^)\n]+)\)")
@@ -67,6 +69,15 @@ class Letter:
 
 def newsletter_dir() -> Path:
     return Path(get_setting(TOOL, "vault", default=VAULT)).expanduser() / "newsletter"
+
+
+def blog_dir() -> Path:
+    return newsletter_dir().parent / "blog"
+
+
+def site_content() -> Path:
+    """The site repo's pages, which show what each published image is called."""
+    return Path(get_setting(TOOL, "site_repo", default=SITE_REPO)).expanduser() / "content" / "blog"
 
 
 def slugify(title: str) -> str:
@@ -171,6 +182,58 @@ def copy_rich(page: str, plain: str) -> bool:
             check=False,
         )
     return done.returncode == 0 and done.stdout.strip() == "copied"
+
+
+def find_post(name: str | None, today: date) -> Post:
+    """By any part of a post's title or slug, however old. No name: the newest of the last seven days."""
+    posts = published_posts(blog_dir(), BLOG)
+    if not name:
+        week = this_week(posts, today)
+        if not week:
+            typer.echo("No post published in the last 7 days. Name an older one.", err=True)
+            raise typer.Exit(2)
+        for other in week[1:]:
+            typer.echo(f"Left out: {other.title} ({other.day}); `letter from-post {other.slug}` picks it.")
+        return week[0]
+    key = slugify(name)
+    hits = [p for p in posts if key in (p.slug, slugify(p.title))]
+    hits = hits or [p for p in posts if key and (key in p.slug or key in slugify(p.title))]
+    if len(hits) == 1:
+        return hits[0]
+    typer.echo(f"{len(hits) or 'No'} published posts matching '{name}'." + (" Name one:" if hits else ""), err=True)
+    for p in hits:
+        typer.echo(f"  {p.slug}", err=True)
+    raise typer.Exit(2)
+
+
+@app.command("from-post")
+def from_post_cmd(
+    name: Annotated[
+        str | None, typer.Argument(help="Part of the post's title or slug. Leave out for the newest.")
+    ] = None,
+    dry_run: Annotated[bool, dry_run_option()] = False,
+) -> None:
+    """Start this week's letter from a published post, with places left for your own words."""
+    today = datetime.now().astimezone().date()
+    post = find_post(name, today)
+    stem = f"letter-{post.slug}"  # not the post's own name, so [[wikilinks]] to the post stay unambiguous
+    path = newsletter_dir() / "starters" / stem / f"{stem}.md"
+    existing = [x.path for x in letters(newsletter_dir()) if parse_frontmatter(x.path).get("from_post") == post.slug]
+    if existing or path.exists():
+        typer.echo(f"Not written: there is already a letter for this post: {(existing or [path])[0]}", err=True)
+        raise typer.Exit(1)
+    text = letter_note(post, BLOG, today, site_content())
+    if post.day > today:
+        typer.echo(f"Note: the post is dated {post.day}, so its page may not be live yet.")
+    if not post.description:
+        typer.echo("The post has no description, so the letter has no subtitle yet.")
+    if dry_run:
+        typer.echo(text)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("x", encoding="utf-8") as f:
+        f.write(text)
+    typer.echo(f"Wrote {path}\nFrom: {post.title} ({post.day})")
 
 
 NameArg = Annotated[str | None, typer.Argument(help="Part of the title, or a path. Leave out for your only draft.")]

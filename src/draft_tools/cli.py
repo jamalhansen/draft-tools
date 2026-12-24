@@ -17,6 +17,7 @@ from local_first_common.obsidian import parse_frontmatter
 from local_first_common.tracking import register_tool, timed_run
 
 from .prose import CheckError, check_text, report
+from .revision import revision_notes
 from .save import save
 from .scaffold import ScaffoldError, scaffold
 from .talk import UNPLACED_HEADING, read_transcript, talk
@@ -141,13 +142,18 @@ def talk_cmd(
 
 @app.command("check")
 def check_cmd(note: Annotated[Path, typer.Argument(help="Post note in the vault", exists=True, dir_okay=False)]):
-    """List what is left to fix in a post. Exits 1 if anything must not be published."""
+    """List what is left to fix in a post. Exits 1 if anything must not be published.
+
+    Also shows the cut from the spoken draft, hedges and repeated points. Those never block.
+    """
+    source = note.read_text(encoding="utf-8")
     try:
-        text, blocked = report(note.name, check_text(note.read_text(encoding="utf-8"), "post"))
+        text, blocked = report(note.name, check_text(source, "post"))
     except CheckError as e:
         typer.echo(f"Not checked: {e}", err=True)
         raise typer.Exit(2) from e
     typer.echo(text)
+    typer.echo("\n".join(["", *revision_notes(note, source)]))
     if blocked:
         raise typer.Exit(1)
 

@@ -47,7 +47,8 @@ sentences by topic (phi4, which `@best` picks, assigned them in order).
 
 | Command | What it does |
 |---|---|
-| `draft check <note>` | What is left to fix in a post, and paragraphs over 80 words to break up. `make publish` in jamalhansen.com runs it first. |
+| `draft check <note>` | What is left to fix in a post, and paragraphs over 80 words to break up. Also the cut from the spoken draft, hedges and repeated points. `make publish` in jamalhansen.com runs it first. |
+| `letter from-post [name]` | Starts the week's letter from a published post. |
 | `letter check [name]` | The same for a newsletter letter, plus length, sign-off and a closing question. |
 | `letter preview [name]` | The letter in the browser. |
 | `letter publish [name]` | Checks it, copies it with its formatting and opens beehiiv. You paste and press send. |
@@ -56,6 +57,24 @@ sentences by topic (phi4, which `@best` picks, assigned them in order).
 
 Links to jamalhansen.com are tagged on the way out (`utm_source=newsletter`, `utm_medium=email`, and the letter's file name
 as `utm_campaign`), so Plausible shows which letter sent a visitor. The note itself is not changed.
+
+### from-post
+
+With no name it takes the newest post published in the last seven days and lists the others; a name (part of the title or
+slug) picks any published post, however old. It writes `newsletter/starters/letter-<slug>/letter-<slug>.md` with the post
+under its cover picture, links and images pointed at jamalhansen.com (image names are read from the site repo,
+`site_repo` setting, default `~/projects/jamalhansen.com`), a link to the post, and two placeholders for your own
+words: three opening lines and a question to reply to. `letter check` stops while either is there. It will not write a
+second letter for the same post, and `--dry-run` prints instead of writing. Because the letter carries the whole post, the
+length warning is off for it.
+
+### What `draft check` shows for cutting
+
+- Words in the draft against the `## Draft zero` of `<slug>-working.md`, beside the note or in `archive/working-files/`.
+- Hedges ("I think", "maybe", "kind of" and so on) by line, outside quotes and code.
+- Up to ten pairs of sentences in different paragraphs that share five words in a row or most of their main words.
+
+These only point. Nothing is rewritten and none of it blocks publishing.
 
 `name` is any part of the title; leave it out when only one letter is in draft. `letter sync` and
 `draft tidy` run every morning (`com.localfirst.letter-sync`).

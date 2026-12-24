@@ -157,7 +157,8 @@ def structure(text: str, kind: Kind) -> list[Finding]:
         add("error", "The note is empty")
     if kind == "letter":
         n = letter_words(body)
-        if not WORDS_MIN <= n <= WORDS_MAX:
+        # A letter that carries a blog post is as long as the post.
+        if not fm.get("from_post") and not WORDS_MIN <= n <= WORDS_MAX:
             add("warning", f"{n} words; you aim for {WORDS_MIN} to {WORDS_MAX}")
         m = SIGN_OFF.search(body)
         if not m:
