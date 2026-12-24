@@ -118,6 +118,41 @@ def test_word_count_stops_at_the_sign_off():
     assert prose.letter_words("one two\n\n-Jamal\n\nmany more words here\n") == 2
 
 
+def test_long_paragraphs():
+    long = "word " * 81
+    body = f"short\n\n{long}\n\n" + "word " * 80 + f"\n\n- {long}\n\n> {long}\n\n```\n{long}\n```\n"
+    (found,) = prose.long_paragraphs(body)
+    assert (found.line, found.level) == (3, "warning")
+    assert "81 words" in found.message
+
+
+def test_long_paragraph_spans_lines_and_ends_the_note():
+    half = "word " * 41
+    assert [f.line for f in prose.long_paragraphs(f"## Heading\n{half}\n\n{half}\n{half}")] == [4]
+
+
+def test_heading_does_not_hide_the_paragraph_under_it():
+    assert [f.line for f in prose.long_paragraphs("## Heading\n" + "word " * 90)] == [2]
+
+
+def test_html_and_lists_under_a_sentence_are_not_paragraphs():
+    long = "word " * 90
+    body = f"<blockquote>{long}</blockquote>\n\n<!-- a\n\n{long}\n-->\n\nShort intro:\n- {long}\n- {long}\n"
+    assert prose.long_paragraphs(body) == []
+    assert [f.line for f in prose.long_paragraphs(f"{long}\n- item\n")] == [1]
+
+
+def test_link_addresses_are_not_words():
+    assert prose.long_paragraphs("word " * 79 + "[here](https://example.com/a/b/c/d)") == []
+
+
+@needs_vale
+def test_long_paragraph_line_counts_the_frontmatter():
+    text = note(body="Hi.\n\n" + "word " * 90 + "\n")
+    line = next(f.line for f in prose.check_text(text, "post", []) if "Long paragraph" in f.message)
+    assert text.split("\n")[line - 1].startswith("word word")
+
+
 def test_find_letter(root):
     add(root, "been-quiet", note())
     add(root, "other", note("Other", status="outline"))

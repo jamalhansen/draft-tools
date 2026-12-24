@@ -47,7 +47,7 @@ sentences by topic (phi4, which `@best` picks, assigned them in order).
 
 | Command | What it does |
 |---|---|
-| `draft check <note>` | What is left to fix in a post. `make publish` in jamalhansen.com runs it first. |
+| `draft check <note>` | What is left to fix in a post, and paragraphs over 80 words to break up. `make publish` in jamalhansen.com runs it first. |
 | `letter check [name]` | The same for a newsletter letter, plus length, sign-off and a closing question. |
 | `letter preview [name]` | The letter in the browser. |
 | `letter publish [name]` | Checks it, copies it with its formatting and opens beehiiv. You paste and press send. |

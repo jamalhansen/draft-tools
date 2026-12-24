@@ -25,6 +25,12 @@ BANNED = "~/vaults/Contexta/ops/banned-phrases.txt"
 INLINE_CODE = re.compile(r"`[^`\n]+`")
 SIGN_OFF = re.compile(r"^-\s?Jamal\b.*", re.MULTILINE)
 WORDS_MIN, WORDS_MAX = 300, 700
+PARAGRAPH_MAX = 80
+WORD = re.compile(r"\w+(?:['\u2019]\w+)*")
+LINK_TARGET = re.compile(r"\]\([^)\n]*\)")
+COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+# Lists, quotes, tables, images, footnotes, shortcodes and HTML are not running prose.
+NOT_PROSE = re.compile(r"\s*(?:[-*+]\s|\d+[.)]\s|[<>|]|!\[|\[\^|\{\{)")
 
 Kind = Literal["post", "letter"]
 
@@ -105,7 +111,34 @@ def run_vale(body: str, kind: Kind, phrases: list[str]) -> list[Finding]:
 def letter_words(body: str) -> int:
     """Words in the letter itself: up to the sign-off, without code."""
     m = SIGN_OFF.search(body)
-    return len(re.findall(r"\w+(?:['\u2019]\w+)*", mask_code(body[: m.start()] if m else body)))
+    return len(WORD.findall(mask_code(body[: m.start()] if m else body)))
+
+
+def too_long(line: int, words: int) -> list[Finding]:
+    if words <= PARAGRAPH_MAX:
+        return []
+    return [Finding(line, "warning", f"Long paragraph, {words} words; over {PARAGRAPH_MAX} is hard to read on a phone")]
+
+
+def long_paragraphs(body: str) -> list[Finding]:
+    """Paragraphs of prose over PARAGRAPH_MAX words, at the line each one starts on."""
+    found: list[Finding] = []
+    start, words, prose = 0, 0, False
+    text = COMMENT.sub(lambda m: "\n" * m[0].count("\n"), mask_code(body))
+    spaced = [*("" if line.startswith("#") else line for line in text.split("\n")), ""]
+    for n, line in enumerate(spaced, 1):
+        if line.strip():
+            if NOT_PROSE.match(line):
+                # A list or quote right under a sentence is its own block; judge the sentence alone.
+                found += too_long(start, words) if prose else []
+                start, words, prose = n, 0, False
+            elif not start:
+                start, prose = n, True
+            words += len(WORD.findall(LINK_TARGET.sub("]", line)))
+            continue
+        found += too_long(start, words) if prose else []
+        start, words, prose = 0, 0, False
+    return found
 
 
 def structure(text: str, kind: Kind) -> list[Finding]:
@@ -138,7 +171,9 @@ def check_text(text: str, kind: Kind, phrases: list[str] | None = None) -> list[
     if phrases is None:
         phrases = banned_phrases(Path(get_setting(TOOL, "banned_phrases", default=BANNED)).expanduser())
     body, offset = body_and_offset(text)
-    wording = [Finding(f.line + offset, f.level, f.message) for f in run_vale(body, kind, phrases)]
+    wording = [
+        Finding(f.line + offset, f.level, f.message) for f in [*run_vale(body, kind, phrases), *long_paragraphs(body)]
+    ]
     return structure(text, kind) + sorted(set(wording), key=lambda f: (f.line, f.message))
 
 
