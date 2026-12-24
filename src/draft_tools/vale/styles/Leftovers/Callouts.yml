@@ -1,0 +1,10 @@
+# Notes to the writer that the starter, the arranging step or an intro draft leaves behind.
+extends: existence
+message: "Working note still in the text: '%s'"
+level: error
+scope: raw
+nonword: true
+ignorecase: true
+tokens:
+  - '> \[!todo\][^\n]*'
+  - '> \[!\w+\] (?:How this was made|How to use this starter|Intro material|Intro drafted)[^\n]*'

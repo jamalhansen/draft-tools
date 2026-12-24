@@ -1,0 +1,7 @@
+extends: existence
+message: "Em dash or double hyphen: '%s'"
+level: warning
+nonword: true
+tokens:
+  - '—'
+  - ' -- '

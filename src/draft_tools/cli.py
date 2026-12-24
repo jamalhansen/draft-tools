@@ -1,7 +1,6 @@
 """draft: move vault post outlines toward drafts."""
 
 import json
-import shutil
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated
@@ -17,12 +16,14 @@ from local_first_common.cli import (
 from local_first_common.obsidian import parse_frontmatter
 from local_first_common.tracking import register_tool, timed_run
 
+from .prose import CheckError, check_text, report
+from .save import save
 from .scaffold import ScaffoldError, scaffold
 from .talk import UNPLACED_HEADING, read_transcript, talk
+from .tidy import tidy
 
 TOOL = "draft-tools"
 _TOOL = register_tool(TOOL)
-BACKUP_DIR = Path.home() / ".local" / "share" / "draft-tools" / "backups"
 VAULT_BLOG = Path.home() / "vaults" / "BrainSync" / "blog"
 
 app = typer.Typer(help=__doc__, no_args_is_help=True)
@@ -40,14 +41,6 @@ def default_model(provider: str) -> str | None:
 
     names = OllamaProvider()._get_installed_model_names()
     return next((n for n in names if n.startswith(PREFERRED_TALK_MODEL)), "@best")
-
-
-def _save(note: Path, text: str) -> Path:
-    dest = BACKUP_DIR / datetime.now().astimezone().strftime("%Y%m%d-%H%M%S") / note.name
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(note, dest)
-    note.write_text(text, encoding="utf-8")
-    return dest
 
 
 @app.command("list")
@@ -100,7 +93,7 @@ def scaffold_cmd(
     if dry_run:
         typer.echo(text)
         return
-    backup = _save(note, text)
+    backup = save(note, text)
     typer.echo(
         f"Scaffolded {note.name}: {report.sections} sections at ~{report.budget} words, "
         f"{report.outline_blocks} outline blocks as prompts, {len(report.fill_ins)} fill-ins, "
@@ -142,5 +135,32 @@ def talk_cmd(
     if dry_run:
         typer.echo(new_text)
         return
-    backup = _save(note, new_text)
+    backup = save(note, new_text)
     typer.echo(f"Wrote {note.name}. Backup: {backup}")
+
+
+@app.command("check")
+def check_cmd(note: Annotated[Path, typer.Argument(help="Post note in the vault", exists=True, dir_okay=False)]):
+    """List what is left to fix in a post. Exits 1 if anything must not be published."""
+    try:
+        text, blocked = report(note.name, check_text(note.read_text(encoding="utf-8"), "post"))
+    except CheckError as e:
+        typer.echo(f"Not checked: {e}", err=True)
+        raise typer.Exit(2) from e
+    typer.echo(text)
+    if blocked:
+        raise typer.Exit(1)
+
+
+@app.command("tidy")
+def tidy_cmd(
+    vault: Annotated[Path, typer.Option("--vault", help="BrainSync folder")] = VAULT_BLOG.parent,
+    dry_run: Annotated[bool, dry_run_option()] = False,
+):
+    """Move the working files of published posts and letters to archive/working-files/."""
+    today = datetime.now().astimezone().date()
+    folders = [vault / "blog", vault / "newsletter"]
+    lines = tidy(folders, vault / "archive" / "working-files", today, dry_run=dry_run)
+    for line in lines:
+        typer.echo(line)
+    typer.echo(f"draft tidy: {len(lines)} working files{' (dry run)' if dry_run else ''}")

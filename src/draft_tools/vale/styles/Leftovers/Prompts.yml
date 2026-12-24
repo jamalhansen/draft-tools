@@ -1,0 +1,12 @@
+# Starter headings, unanswered questions and scaffold comments.
+extends: existence
+message: "Starter scaffolding still in the text: '%s'"
+level: error
+scope: raw
+nonword: true
+tokens:
+  - '(?m)^#{2,3} (?:Arranged from draft zero|Starter scaffold|The scene|Talk it through|The honest caveat|Where it bit me|What''s on my mind)[^\n]*'
+  - '(?m)^\*From the record:\*'
+  - '(?m)^[-*] \*[^*\n]+\?\*[ \t]*$'
+  - '<!-- (?:Direct answer|TODO)[^\n]*'
+  - '\*?\(fill in[^)\n]*\)\*?'

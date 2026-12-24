@@ -1,0 +1,7 @@
+extends: existence
+message: "Obsidian callout; beehiiv would print the marker: '%s'"
+level: error
+scope: raw
+nonword: true
+tokens:
+  - '> \[!\w+\][^\n]*'

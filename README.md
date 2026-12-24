@@ -42,3 +42,24 @@ of the Voice folder that voice-watcher processes, or it becomes a journal entry.
 An outline is scaffolded first (`--no-scaffold` to skip). The default model is `gemma4` when
 it's installed: in a side-by-side on a real outline it was the only local model that sorted
 sentences by topic (phi4, which `@best` picks, assigned them in order).
+
+## Checking and sending
+
+| Command | What it does |
+|---|---|
+| `draft check <note>` | What is left to fix in a post. `make publish` in jamalhansen.com runs it first. |
+| `letter check [name]` | The same for a newsletter letter, plus length, sign-off and a closing question. |
+| `letter preview [name]` | The letter in the browser. |
+| `letter publish [name]` | Checks it, copies it with its formatting and opens beehiiv. You paste and press send. |
+| `letter sync` | Reads the public beehiiv sitemap; sent letters become `published` and move to `newsletter/issues/`. |
+| `draft tidy` | Moves the working files of published posts and letters to `archive/working-files/`, whole. |
+
+`name` is any part of the title; leave it out when only one letter is in draft. `letter sync` and
+`draft tidy` run every morning (`com.localfirst.letter-sync`).
+
+The wording rules are [Vale](https://vale.sh) patterns in `src/draft_tools/vale/styles/` (`brew install vale`), plus the
+phrases in Contexta's `ops/banned-phrases.txt`. STOP lines block publishing: working notes, bracketed words, starter
+prompts, and in letters anything beehiiv cannot show. The rest are for a look. The ready-made Vale styles are off on
+purpose: they raised 2,311 alerts on 24 published posts.
+
+If a title was changed in beehiiv, `letter sync` says so; put the page address in the note's `canonical_url`.

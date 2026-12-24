@@ -1,0 +1,8 @@
+# beehiiv cannot open vault links.
+extends: existence
+message: "Vault link or embed that beehiiv cannot show: '%s'"
+level: error
+scope: raw
+nonword: true
+tokens:
+  - '!?\[\[[^\]\n]+\]\]'

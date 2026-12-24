@@ -1,0 +1,9 @@
+# A word in [brackets] that the arranging step added. Not links, [[wikilinks]], ![images], checkboxes, footnotes
+# or ['quoted', 'lists'].
+extends: existence
+message: "Bracketed word left from arranging: '%s'"
+level: error
+scope: raw
+nonword: true
+tokens:
+  - '(?<![\[\]!\\\w])\[(?![\[!\^]|[ xX/-]\]|\d+\]|''|\x22)[^\[\]\n]+\](?![\[(:])'
