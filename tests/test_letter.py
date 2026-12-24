@@ -144,11 +144,40 @@ def test_publish_copies_only_a_clean_letter(root, monkeypatch):
     assert "status: draft" in path.read_text()  # only sync marks it sent
 
 
+@pytest.mark.parametrize(
+    ("href", "want"),
+    [
+        ("/blog/x/", "https://jamalhansen.com/blog/x/?T"),
+        ("https://jamalhansen.com/blog/x/#end", "https://jamalhansen.com/blog/x/?T#end"),
+        ("https://www.jamalhansen.com/s?q=1", "https://www.jamalhansen.com/s?q=1&T"),
+        ("https://jamalhansen.com/?utm_source=other", "https://jamalhansen.com/?utm_source=other"),
+        ("https://jamalhansen.beehiiv.com/", "https://jamalhansen.beehiiv.com/"),
+        ("https://notjamalhansen.com/", "https://notjamalhansen.com/"),
+        ("//cdn.example.com/a", "//cdn.example.com/a"),
+        ("mailto:me@example.com", "mailto:me@example.com"),
+        ("#section", "#section"),
+    ],
+)
+def test_only_untagged_blog_links_get_tags(href, want):
+    tags = "utm_source=newsletter&utm_medium=email&utm_campaign=been-quiet"
+    assert letter.tag_link(href, "been-quiet") == want.replace("T", tags)
+
+
+def test_render_tags_links_but_not_code_and_leaves_the_note_alone(root):
+    body = "A **[post](/blog/x/)** and [ref][1].\n\n`[a](/blog/y/)`\n\n[1]: https://jamalhansen.com/blog/z/\n"
+    path = add(root, "been-quiet", note(body=body))
+    page, plain = letter.render(letter.find_letter("been-quiet"))
+    assert page.count("utm_campaign=been-quiet") == 2
+    assert "<code>[a](/blog/y/)</code>" in page
+    assert plain == body and path.read_text().endswith(body)
+
+
 def test_preview_escapes_the_title(root, monkeypatch):
     monkeypatch.setattr(letter.webbrowser, "open", lambda _: True)
-    add(root, "x", note("Tom & Jerry"))
-    result = runner.invoke(letter.app, ["preview"])
-    assert "Tom &amp; Jerry" in Path(result.output.strip()).read_text()
+    add(root, "x", note("Tom & Jerry", body="[a](/blog/y/)\n"))
+    page = Path(runner.invoke(letter.app, ["preview"]).output.strip()).read_text()
+    assert "Tom &amp; Jerry" in page
+    assert 'href="https://jamalhansen.com/blog/y/"' in page  # opens, but does not count as a newsletter visit
 
 
 def test_parse_sitemap():

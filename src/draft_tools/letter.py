@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import typer
 from local_first_common.cli import dry_run_option
@@ -28,6 +29,7 @@ from .save import save
 VAULT = "~/vaults/BrainSync"
 SITE = "https://jamalhansen.beehiiv.com"
 EDITOR = "https://app.beehiiv.com/"
+BLOG = "https://jamalhansen.com"
 FIRST_LETTER = date(2026, 3, 1)  # pages before this are the old SQL emails, which have no letter note
 SITEMAP_NS = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9"}
 IMAGE = re.compile(r"!\[[^\]\n]*\]\((?!https?:)([^)\n]+)\)")
@@ -127,10 +129,33 @@ def checked(letter: Letter) -> bool:
     return not blocked
 
 
-def render(letter: Letter) -> tuple[str, str]:
-    """The letter's body as HTML, and as the Markdown it came from."""
+def tag_link(href: str, campaign: str) -> str:
+    """Mark a link to the blog as coming from this letter, so Plausible can count it.
+
+    Other sites are left alone, and so is a link that already has tags. `/blog/x/` becomes a full address,
+    because a letter has no site of its own to be relative to. No campaign, no tags.
+    """
+    if href.startswith("/") and not href.startswith("//"):
+        href = urljoin(BLOG, href)
+    url = urlsplit(href)
+    if url.scheme not in ("http", "https") or url.hostname not in ("jamalhansen.com", "www.jamalhansen.com"):
+        return href
+    if not campaign or "utm_" in url.query:
+        return href
+    tags = f"utm_source=newsletter&utm_medium=email&utm_campaign={campaign}"
+    return urlunsplit(url._replace(query=f"{url.query}&{tags}" if url.query else tags))
+
+
+def render(letter: Letter, *, tagged: bool = True) -> tuple[str, str]:
+    """The letter's body as HTML with its blog links tagged, and the Markdown it came from, unchanged."""
+    campaign = slugify(letter.path.stem) if tagged else ""
     body = parse_frontmatter_text(letter.path.read_text(encoding="utf-8"))[1].strip() + "\n"
-    return MarkdownIt("commonmark").enable("table").render(body), body
+    md = MarkdownIt("commonmark").enable("table")
+    tokens = md.parse(body)
+    for token in (child for t in tokens for child in t.children or []):
+        if token.type == "link_open":
+            token.attrSet("href", tag_link(str(token.attrGet("href") or ""), campaign))
+    return md.renderer.render(tokens, md.options, {}), body
 
 
 def copy_rich(page: str, plain: str) -> bool:
@@ -171,7 +196,7 @@ def preview(name: NameArg = None) -> None:
             base=base,
             title=html.escape(letter.title),
             subtitle=html.escape(letter.subtitle),
-            body=render(letter)[0],
+            body=render(letter, tagged=False)[0],  # his own clicks are not newsletter visits
         ),
         encoding="utf-8",
     )
@@ -196,6 +221,7 @@ def publish(name: NameArg = None) -> None:
     webbrowser.open(EDITOR)
     typer.echo(f"\nCopied. In beehiiv, start a new post and paste.\n  Title:    {letter.title}")
     typer.echo(f"  Subtitle: {letter.subtitle}")
+    typer.echo(f"  Links to your blog are tagged: utm_campaign={slugify(letter.path.stem)}")
     for image in IMAGE.findall(plain):
         typer.echo(f"  Add this picture by hand: {letter.path.parent / image}")
     typer.echo("Keep the title as it is: `letter sync` finds the sent letter by its title.")

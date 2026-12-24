@@ -54,6 +54,9 @@ sentences by topic (phi4, which `@best` picks, assigned them in order).
 | `letter sync` | Reads the public beehiiv sitemap; sent letters become `published` and move to `newsletter/issues/`. |
 | `draft tidy` | Moves the working files of published posts and letters to `archive/working-files/`, whole. |
 
+Links to jamalhansen.com are tagged on the way out (`utm_source=newsletter`, `utm_medium=email`, and the letter's file name
+as `utm_campaign`), so Plausible shows which letter sent a visitor. The note itself is not changed.
+
 `name` is any part of the title; leave it out when only one letter is in draft. `letter sync` and
 `draft tidy` run every morning (`com.localfirst.letter-sync`).
 
