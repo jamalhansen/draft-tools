@@ -224,6 +224,23 @@ def test_mailbox_address_comes_from_the_keychain_item(monkeypatch):
     assert letter.test_mailbox() == "feed@example.com"
 
 
+@pytest.mark.parametrize(
+    ("body", "want"),
+    [
+        ("I could:\n- ask\n- read\n\nEnd", "I could:\n\n- ask\n- read\n\nEnd"),
+        ("Steps:\n1. one\n2. two", "Steps:\n\n1. one\n2. two"),
+        ("Fine:\n\n- a\n- b", "Fine:\n\n- a\n- b"),
+        ("- a\nstill a\n- b", "- a\nstill a\n- b"),
+        ("- a\n  - nested\n- b", "- a\n  - nested\n- b"),
+        ("```\nx:\n- a\n```", "```\nx:\n- a\n```"),
+        ("````\n```\nx:\n- a\n````\nI could:\n- b", "````\n```\nx:\n- a\n````\nI could:\n\n- b"),
+        ("**Bold** start\n-5 degrees\n---", "**Bold** start\n-5 degrees\n---"),
+    ],
+)
+def test_lists_get_a_blank_line_before_them(body, want):
+    assert letter.space_lists(body) == want
+
+
 def test_tag_markdown_leaves_pictures_and_code_alone():
     body = "A [post](/blog/x/) and [ref][1].\n\n![pic](https://jamalhansen.com/a.jpg) `[a](/blog/y/)`\n\n[1]: https://jamalhansen.com/blog/z/\n"
     out = letter.tag_markdown(body, "been-quiet")

@@ -43,6 +43,8 @@ SITE_REPO = "~/projects/jamalhansen.com"
 FIRST_LETTER = date(2026, 3, 1)  # pages before this are the old SQL emails, which have no letter note
 IMAGE = re.compile(r"!\[[^\]\n]*\]\((?!https?:)([^)\n]+)\)")
 INLINE_LINK = re.compile(r"(?<!!)(\[[^\]\n]*\]\()([^)\s]+)(\))")
+LIST_START = re.compile(r"(?:[-*+]|1[.)])[ \t]+\S")
+FENCE_MARK = re.compile(r" {0,3}(`{3,}|~{3,})")
 LINK_DEFINITION = re.compile(r"^(\[[^\]\n]+\]:[ \t]+)(\S+)", re.MULTILINE)
 
 PAGE = """<!doctype html><meta charset="utf-8"><base href="{base}"><title>{title}</title>
@@ -176,6 +178,31 @@ def tag_markdown(body: str, campaign: str) -> str:
         return LINK_DEFINITION.sub(lambda m: m[1] + tag_link(m[2], campaign), text)
 
     return _outside_code(body, change)
+
+
+def space_lists(body: str) -> str:
+    """A blank line before each list that starts right under a line of text.
+
+    The blog shows those as lists. Buttondown runs them together into one line.
+    """
+    out: list[str] = []
+    fence = ""
+    in_list = False
+    for line in body.split("\n"):
+        mark = FENCE_MARK.match(line)
+        if mark and not fence:
+            fence = mark[1]
+        elif mark and mark[1].startswith(fence):
+            fence = ""
+        elif not fence:
+            if not line.strip():
+                in_list = False
+            elif LIST_START.match(line):
+                if out and out[-1].strip() and not in_list:
+                    out.append("")
+                in_list = True
+        out.append(line)
+    return "\n".join(out)
 
 
 def copy_plain(text: str) -> bool:
@@ -346,7 +373,7 @@ def publish(
         raise typer.Exit(1)
     campaign = slugify(letter.path.stem)
     plain = parse_frontmatter_text(letter.path.read_text(encoding="utf-8"))[1].strip() + "\n"
-    body = tag_markdown(plain, campaign)
+    body = space_lists(tag_markdown(plain, campaign))
     missing = IMAGE.findall(plain)
     if key:
         email = {
