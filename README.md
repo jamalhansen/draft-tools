@@ -51,7 +51,7 @@ sentences by topic (phi4, which `@best` picks, assigned them in order).
 | `letter from-post [name]` | Starts the week's letter from a published post. |
 | `letter check [name]` | The same for a newsletter letter, plus length, sign-off and a closing question. |
 | `letter preview [name]` | The letter in the browser. |
-| `letter publish [name]` | Checks it and makes a draft in Buttondown through its API (key in the Keychain item `buttondown`, or `BUTTONDOWN_API_KEY`). `--test-to you@example.com` also sends the draft there. It never sends to the list: you press send in Buttondown. With no key it copies the Markdown and opens a new email to paste into. |
+| `letter publish [name]` | Checks it and makes a draft in Buttondown through its API (key in the Keychain item `buttondown`, or `BUTTONDOWN_API_KEY`). `--test` also sends the draft to the feed mailbox (address read from the Keychain item `tldr-feed`; the feeds ignore it), and `--test-to you@example.com` sends it anywhere else. It never sends to the list: you press send in Buttondown. With no key it copies the Markdown and opens a new email to paste into. |
 | `letter sync` | Reads Buttondown's public archive feed; sent letters become `published` and move to `newsletter/issues/`. A note that still points to the old beehiiv page gets the Buttondown address. |
 | `draft tidy` | Moves the working files of published posts and letters to `archive/working-files/`, whole. |
 

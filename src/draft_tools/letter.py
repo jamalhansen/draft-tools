@@ -37,6 +37,7 @@ SITE = "https://buttondown.com/wronginpublic"
 EDITOR = "https://buttondown.com/emails/new"
 API = "https://api.buttondown.com/v1/emails"
 KEYCHAIN = "buttondown"  # the Keychain item that holds the API key; BUTTONDOWN_API_KEY wins if set
+TEST_MAILBOX = "tldr-feed"  # the Keychain item whose account is the feed mailbox, where --test goes
 BLOG = "https://jamalhansen.com"
 SITE_REPO = "~/projects/jamalhansen.com"
 FIRST_LETTER = date(2026, 3, 1)  # pages before this are the old SQL emails, which have no letter note
@@ -197,6 +198,19 @@ def api_key() -> str:
     return found.stdout.strip() if found.returncode == 0 else ""
 
 
+def test_mailbox() -> str:
+    """The feed mailbox's address, read from its Keychain item so it is written nowhere else. Empty when missing."""
+    found = subprocess.run(
+        ["security", "find-generic-password", "-s", TEST_MAILBOX],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    match = re.search(r'"acct"<blob>="([^"]+)"', found.stdout)
+    return match.group(1) if match else ""
+
+
 def call_api(url: str, key: str, data: dict) -> dict:
     """POST to Buttondown. Raises RuntimeError with its answer when it says no."""
     request = urllib.request.Request(
@@ -306,6 +320,7 @@ def preview(name: NameArg = None) -> None:
 @app.command()
 def publish(
     name: NameArg = None,
+    test: Annotated[bool, typer.Option("--test", help="Also send the draft to the feed mailbox as a test.")] = False,
     test_to: Annotated[
         str | None, typer.Option("--test-to", help="Also send the draft to this address as a test.")
     ] = None,
@@ -315,6 +330,17 @@ def publish(
     if letter.status == "published":
         typer.echo(f"Already sent: {letter.canonical_url or letter.published_date}", err=True)
         raise typer.Exit(1)
+    recipients = [test_to] if test_to else []
+    if test:
+        mailbox = test_mailbox()
+        if not mailbox:
+            typer.echo(f"No test sent: the Keychain has no '{TEST_MAILBOX}' item to read the address from.", err=True)
+            raise typer.Exit(1)
+        recipients.append(mailbox)
+    key = api_key()
+    if recipients and not key:
+        typer.echo(f"No test sent: that needs the API key in the Keychain item '{KEYCHAIN}'.", err=True)
+        raise typer.Exit(1)
     if not checked(letter):
         typer.echo("Not handed over. Fix the STOP lines first.", err=True)
         raise typer.Exit(1)
@@ -322,7 +348,6 @@ def publish(
     plain = parse_frontmatter_text(letter.path.read_text(encoding="utf-8"))[1].strip() + "\n"
     body = tag_markdown(plain, campaign)
     missing = IMAGE.findall(plain)
-    key = api_key()
     if key:
         email = {
             "subject": letter.title,
@@ -335,9 +360,9 @@ def publish(
         try:
             made = call_api(API, key, email)
             typer.echo(f"\nDraft made in Buttondown: {letter.title}")
-            if test_to:
-                call_api(f"{API}/{made['id']}/send-draft", key, {"recipients": [test_to]})
-                typer.echo(f"  Test sent to {test_to}")
+            if recipients:
+                call_api(f"{API}/{made['id']}/send-draft", key, {"recipients": recipients})
+                typer.echo(f"  Test sent to {', '.join(recipients)}")
         except (RuntimeError, KeyError) as e:
             typer.echo(f"Not handed over: {e}", err=True)
             raise typer.Exit(1) from e

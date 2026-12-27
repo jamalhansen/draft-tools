@@ -194,11 +194,34 @@ def test_publish_makes_a_draft_and_never_sends_to_the_list(root, monkeypatch):
     assert runner.invoke(letter.app, ["publish", "--test-to", "me@example.com"]).exit_code == 0
     assert calls[1] == (f"{letter.API}/em_1/send-draft", {"recipients": ["me@example.com"]})
 
+    calls.clear()
+    monkeypatch.setattr(letter, "test_mailbox", lambda: "feed@example.com")
+    assert runner.invoke(letter.app, ["publish", "--test"]).exit_code == 0
+    assert calls[1] == (f"{letter.API}/em_1/send-draft", {"recipients": ["feed@example.com"]})
+
     def no(url, key, data):
         raise RuntimeError("Buttondown answered 403")
 
     monkeypatch.setattr(letter, "call_api", no)
     assert runner.invoke(letter.app, ["publish"]).exit_code == 1
+
+
+@pytest.mark.parametrize(("key", "mailbox"), [("", "feed@example.com"), ("k", "")])
+def test_a_test_that_cannot_be_sent_stops_before_anything_happens(root, monkeypatch, key, mailbox):
+    calls = []
+    monkeypatch.setattr(letter, "api_key", lambda: key)
+    monkeypatch.setattr(letter, "test_mailbox", lambda: mailbox)
+    monkeypatch.setattr(letter, "call_api", lambda *a: calls.append(a) or {"id": "em_1"})
+    monkeypatch.setattr(letter, "copy_plain", lambda text: calls.append(text) or True)
+    add(root, "been-quiet", note())
+    result = runner.invoke(letter.app, ["publish", "--test"])
+    assert result.exit_code == 1 and "No test sent" in result.output and calls == []
+
+
+def test_mailbox_address_comes_from_the_keychain_item(monkeypatch):
+    out = 'attributes:\n    "acct"<blob>="feed@example.com"\n    "svce"<blob>="tldr-feed"\n'
+    monkeypatch.setattr(letter.subprocess, "run", lambda *a, **k: letter.subprocess.CompletedProcess(a, 0, out, ""))
+    assert letter.test_mailbox() == "feed@example.com"
 
 
 def test_tag_markdown_leaves_pictures_and_code_alone():
