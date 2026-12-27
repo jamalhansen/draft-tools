@@ -1,5 +1,5 @@
 extends: existence
-message: "Obsidian callout; beehiiv would print the marker: '%s'"
+message: "Obsidian callout; the email would print the marker: '%s'"
 level: error
 scope: raw
 nonword: true

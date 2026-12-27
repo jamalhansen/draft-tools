@@ -1,6 +1,6 @@
-# beehiiv cannot open vault links.
+# An email cannot open vault links.
 extends: existence
-message: "Vault link or embed that beehiiv cannot show: '%s'"
+message: "Vault link or embed that an email cannot show: '%s'"
 level: error
 scope: raw
 nonword: true

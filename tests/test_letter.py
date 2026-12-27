@@ -11,7 +11,7 @@ from draft_tools.tidy import tidy
 
 needs_vale = pytest.mark.skipif(shutil.which("vale") is None, reason="vale is not installed")
 runner = CliRunner()
-SITE = "https://jamalhansen.beehiiv.com"
+SITE = "https://buttondown.com/wronginpublic"
 
 
 def note(title="I've Been Quiet", status="draft", body="Hello there.\n\nWhat do you think?\n\n-Jamal\n", **extra):
@@ -42,7 +42,7 @@ def levels(text, kind: prose.Kind = "letter", phrases=()):
     return [(f.line, f.level) for f in prose.check_text(text, kind, list(phrases)) if f.line]
 
 
-def test_slug_matches_beehiiv():
+def test_slug():
     assert letter.slugify("I'm trying something new") == "i-m-trying-something-new"
     assert letter.slugify("Logic or Generation? The question") == "logic-or-generation-the-question"
 
@@ -164,19 +164,48 @@ def test_find_letter(root):
 
 
 @needs_vale
-def test_publish_copies_only_a_clean_letter(root, monkeypatch):
+def test_publish_copies_only_a_clean_letter_when_there_is_no_key(root, monkeypatch):
     copied, opened = [], []
-    monkeypatch.setattr(letter, "copy_rich", lambda page, plain: copied.append(page) or True)
+    monkeypatch.setattr(letter, "api_key", lambda: "")
+    monkeypatch.setattr(letter, "copy_plain", lambda text: copied.append(text) or True)
     monkeypatch.setattr(letter.webbrowser, "open", opened.append)
     path = add(root, "been-quiet", note(body="The [MBA] one.\n"))
     assert runner.invoke(letter.app, ["publish"]).exit_code == 1
     assert (copied, opened) == ([], [])
-    path.write_text(note(body="## Hi\n\nA [link](https://x.com). ![me](a.jpg)\n\nOK?\n\n-Jamal\n"))
+    path.write_text(note(body="## Hi\n\nA [link](/blog/x/). ![me](a.jpg)\n\nOK?\n\n-Jamal\n"))
     result = runner.invoke(letter.app, ["publish"])
     assert result.exit_code == 0, result.output
-    assert "<h2>Hi</h2>" in copied[0] and 'href="https://x.com"' in copied[0]
-    assert "a.jpg" in result.output
+    assert "## Hi" in copied[0] and "/blog/x/?utm_source=newsletter" in copied[0]
+    assert "a.jpg" in result.output and opened == [letter.EDITOR]
     assert "status: draft" in path.read_text()  # only sync marks it sent
+
+
+@needs_vale
+def test_publish_makes_a_draft_and_never_sends_to_the_list(root, monkeypatch):
+    calls = []
+    monkeypatch.setattr(letter, "api_key", lambda: "k")
+    monkeypatch.setattr(letter, "call_api", lambda url, key, data: calls.append((url, data)) or {"id": "em_1"})
+    monkeypatch.setattr(letter.webbrowser, "open", lambda _: True)
+    add(root, "been-quiet", note(body="## Hi\n\nA [link](/blog/x/).\n\nOK?\n\n-Jamal\n"))
+    assert runner.invoke(letter.app, ["publish"]).exit_code == 0
+    ((url, email),) = calls
+    assert url == letter.API and email["status"] == "draft" and "utm_campaign=been-quiet" in email["body"]
+    calls.clear()
+    assert runner.invoke(letter.app, ["publish", "--test-to", "me@example.com"]).exit_code == 0
+    assert calls[1] == (f"{letter.API}/em_1/send-draft", {"recipients": ["me@example.com"]})
+
+    def no(url, key, data):
+        raise RuntimeError("Buttondown answered 403")
+
+    monkeypatch.setattr(letter, "call_api", no)
+    assert runner.invoke(letter.app, ["publish"]).exit_code == 1
+
+
+def test_tag_markdown_leaves_pictures_and_code_alone():
+    body = "A [post](/blog/x/) and [ref][1].\n\n![pic](https://jamalhansen.com/a.jpg) `[a](/blog/y/)`\n\n[1]: https://jamalhansen.com/blog/z/\n"
+    out = letter.tag_markdown(body, "been-quiet")
+    assert out.count("utm_campaign=been-quiet") == 2
+    assert "![pic](https://jamalhansen.com/a.jpg) `[a](/blog/y/)`" in out
 
 
 @pytest.mark.parametrize(
@@ -215,13 +244,25 @@ def test_preview_escapes_the_title(root, monkeypatch):
     assert 'href="https://jamalhansen.com/blog/y/"' in page  # opens, but does not count as a newsletter visit
 
 
-def test_parse_sitemap():
+def test_parse_feed():
     xml = (
-        '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-        f"<url><loc>{SITE}/</loc><lastmod>2026-10-04</lastmod></url>"
-        f"<url><loc>{SITE}/p/hi</loc><lastmod>2026-12-28</lastmod></url></urlset>"
+        '<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel><title>W</title>'
+        f"<item><title>Hi there</title><link>{SITE}/archive/hi-there/</link>"
+        "<pubDate>Mon, 28 Dec 2026 14:31:45 +0000</pubDate></item></channel></rss>"
     )
-    assert letter.parse_sitemap(xml) == {f"{SITE}/p/hi": date(2026, 12, 28)}
+    pages, titles = letter.parse_feed(xml)
+    assert pages == {f"{SITE}/archive/hi-there/": date(2026, 12, 28)}
+    assert titles == {f"{SITE}/archive/hi-there/": "Hi there"}
+
+
+def test_sync_matches_by_title_and_replaces_an_old_page_address(root):
+    old = "https://jamalhansen.beehiiv.com/p/i-ve-been-quiet"
+    path = add(root, "Issue 001", note(status="published", published_date="2026-03-02", canonical_url=old), where=".")
+    url = f"{SITE}/archive/ive-been-quiet/"
+    title = "I've Been Quiet"
+    out = letter.sync_letters(root, {url: date(2026, 3, 2)}, False, write, {url: title})
+    assert len(out) == 1 and f"canonical_url: {url}\n" in path.read_text() and old not in path.read_text()
+    assert letter.sync_letters(root, {url: date(2026, 3, 2)}, False, write, {url: title}) == []
 
 
 def test_sync_files_a_sent_letter_once(root):
@@ -265,8 +306,8 @@ def test_sync_keeps_a_date_set_by_hand(root):
     assert "published_date: 2026-03-02" in path.read_text() and "/p/i-ve-been-quiet" in path.read_text()
 
 
-def test_sync_command_stops_on_an_empty_sitemap(root, monkeypatch):
-    empty = '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>'
+def test_sync_command_stops_on_an_empty_feed(root, monkeypatch):
+    empty = '<rss version="2.0"><channel><title>W</title></channel></rss>'
     monkeypatch.setattr(letter, "fetch_url", lambda _: empty)
     assert runner.invoke(letter.app, ["sync"]).exit_code == 1
 

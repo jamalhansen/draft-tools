@@ -1,15 +1,20 @@
-"""letter: start one from a post, check it, preview it, copy it for beehiiv, and file it once it is sent."""
+"""letter: start one from a post, check it, preview it, hand it to Buttondown, and file it once it is sent."""
 
 import html
+import json
+import os
 import re
 import shutil
 import subprocess
 import tempfile
+import urllib.error
+import urllib.request
 import webbrowser
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import urljoin, urlsplit, urlunsplit
@@ -22,19 +27,22 @@ from local_first_common.obsidian import parse_frontmatter, parse_frontmatter_tex
 from local_first_common.tracking import timed_run
 from markdown_it import MarkdownIt
 
-from .from_post import Post, letter_note, published_posts, this_week
+from .from_post import Post, _outside_code, letter_note, published_posts, this_week
 from .outline import parse_note, set_frontmatter_value
 from .prose import TOOL, CheckError, check_text, report
 from .save import save
 
 VAULT = "~/vaults/BrainSync"
-SITE = "https://jamalhansen.beehiiv.com"
-EDITOR = "https://app.beehiiv.com/"
+SITE = "https://buttondown.com/wronginpublic"
+EDITOR = "https://buttondown.com/emails/new"
+API = "https://api.buttondown.com/v1/emails"
+KEYCHAIN = "buttondown"  # the Keychain item that holds the API key; BUTTONDOWN_API_KEY wins if set
 BLOG = "https://jamalhansen.com"
 SITE_REPO = "~/projects/jamalhansen.com"
 FIRST_LETTER = date(2026, 3, 1)  # pages before this are the old SQL emails, which have no letter note
-SITEMAP_NS = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9"}
 IMAGE = re.compile(r"!\[[^\]\n]*\]\((?!https?:)([^)\n]+)\)")
+INLINE_LINK = re.compile(r"(?<!!)(\[[^\]\n]*\]\()([^)\s]+)(\))")
+LINK_DEFINITION = re.compile(r"^(\[[^\]\n]+\]:[ \t]+)(\S+)", re.MULTILINE)
 
 PAGE = """<!doctype html><meta charset="utf-8"><base href="{base}"><title>{title}</title>
 <style>body{{font:17px/1.6 Georgia,serif;max-width:600px;margin:2rem auto;padding:0 1rem;color:#222}}
@@ -43,16 +51,6 @@ h1{{font-size:1.5rem;margin:0}}header p{{color:#666;margin:.3rem 0 1rem}}img{{ma
 pre{{background:#f4f4f4;padding:.8rem;overflow:auto;font-size:14px}}hr{{border:0;border-top:1px solid #ccc}}</style>
 <header><h1>{title}</h1><p>{subtitle}</p></header>
 {body}"""
-
-# Puts the letter on the clipboard twice: formatted for beehiiv's editor, plain for anything else.
-COPY_JS = """function run(argv) {
-  ObjC.import('AppKit');
-  const read = p => $.NSString.stringWithContentsOfFileEncodingError(p, $.NSUTF8StringEncoding, null);
-  const board = $.NSPasteboard.generalPasteboard;
-  board.clearContents;
-  const ok = board.setStringForType(read(argv[0]), 'public.html');
-  return ok && board.setStringForType(read(argv[1]), 'public.utf8-plain-text') ? 'copied' : 'failed';
-}"""
 
 app = typer.Typer(help=__doc__, no_args_is_help=True)
 
@@ -81,7 +79,7 @@ def site_content() -> Path:
 
 
 def slugify(title: str) -> str:
-    """beehiiv's page address for a title: "I'm trying" becomes "i-m-trying"."""
+    """A title in lower case with hyphens: "I'm trying" becomes "i-m-trying". Titles are compared this way."""
     return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
 
 
@@ -169,19 +167,57 @@ def render(letter: Letter, *, tagged: bool = True) -> tuple[str, str]:
     return md.renderer.render(tokens, md.options, {}), body
 
 
-def copy_rich(page: str, plain: str) -> bool:
-    with tempfile.TemporaryDirectory() as tmp:
-        files = [Path(tmp) / "letter.html", Path(tmp) / "letter.txt"]
-        for f, content in zip(files, (page, plain), strict=True):
-            f.write_text(content, encoding="utf-8")
-        done = subprocess.run(
-            ["osascript", "-l", "JavaScript", "-e", COPY_JS, *map(str, files)],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-    return done.returncode == 0 and done.stdout.strip() == "copied"
+def tag_markdown(body: str, campaign: str) -> str:
+    """The letter's Markdown with its blog links tagged. Pictures and code are left alone."""
+
+    def change(text: str) -> str:
+        text = INLINE_LINK.sub(lambda m: m[1] + tag_link(m[2], campaign) + m[3], text)
+        return LINK_DEFINITION.sub(lambda m: m[1] + tag_link(m[2], campaign), text)
+
+    return _outside_code(body, change)
+
+
+def copy_plain(text: str) -> bool:
+    done = subprocess.run(["pbcopy"], input=text, text=True, capture_output=True, timeout=30, check=False)
+    return done.returncode == 0
+
+
+def api_key() -> str:
+    """The Buttondown API key from the environment or the Keychain. Empty when there is none."""
+    key = os.environ.get("BUTTONDOWN_API_KEY", "").strip()
+    if key:
+        return key
+    found = subprocess.run(
+        ["security", "find-generic-password", "-s", KEYCHAIN, "-w"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    return found.stdout.strip() if found.returncode == 0 else ""
+
+
+def call_api(url: str, key: str, data: dict) -> dict:
+    """POST to Buttondown. Raises RuntimeError with its answer when it says no."""
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(data).encode(),
+        headers={"Authorization": f"Token {key}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as answer:
+            return json.loads(answer.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"Buttondown answered {e.code}: {e.read().decode(errors='replace')[:300]}") from e
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"Could not reach Buttondown: {e.reason}") from e
+
+
+def original_post(letter: Letter) -> str:
+    """The address of the post this letter came from, or nothing."""
+    slug = str(parse_frontmatter(letter.path).get("from_post") or "")
+    return next((p.url for p in published_posts(blog_dir(), BLOG) if slug and p.slug == slug), "")
 
 
 def find_post(name: str | None, today: date) -> Post:
@@ -268,50 +304,95 @@ def preview(name: NameArg = None) -> None:
 
 
 @app.command()
-def publish(name: NameArg = None) -> None:
-    """Check the letter, copy it with its formatting, and open beehiiv. You paste it and press send."""
+def publish(
+    name: NameArg = None,
+    test_to: Annotated[
+        str | None, typer.Option("--test-to", help="Also send the draft to this address as a test.")
+    ] = None,
+) -> None:
+    """Check the letter and put it in Buttondown as a draft. Sending to the list stays with you."""
     letter = find_letter(name)
     if letter.status == "published":
         typer.echo(f"Already sent: {letter.canonical_url or letter.published_date}", err=True)
         raise typer.Exit(1)
     if not checked(letter):
-        typer.echo("Not copied. Fix the STOP lines first.", err=True)
+        typer.echo("Not handed over. Fix the STOP lines first.", err=True)
         raise typer.Exit(1)
-    page, plain = render(letter)
-    if not copy_rich(page, plain):
-        typer.echo("Could not copy to the clipboard.", err=True)
-        raise typer.Exit(1)
-    webbrowser.open(EDITOR)
-    typer.echo(f"\nCopied. In beehiiv, start a new post and paste.\n  Title:    {letter.title}")
-    typer.echo(f"  Subtitle: {letter.subtitle}")
-    typer.echo(f"  Links to your blog are tagged: utm_campaign={slugify(letter.path.stem)}")
-    for image in IMAGE.findall(plain):
+    campaign = slugify(letter.path.stem)
+    plain = parse_frontmatter_text(letter.path.read_text(encoding="utf-8"))[1].strip() + "\n"
+    body = tag_markdown(plain, campaign)
+    missing = IMAGE.findall(plain)
+    key = api_key()
+    if key:
+        email = {
+            "subject": letter.title,
+            "description": letter.subtitle,
+            "body": "<!-- buttondown-editor-mode: plaintext -->" + body,
+            "status": "draft",
+        }
+        if post := original_post(letter):
+            email["canonical_url"] = post
+        try:
+            made = call_api(API, key, email)
+            typer.echo(f"\nDraft made in Buttondown: {letter.title}")
+            if test_to:
+                call_api(f"{API}/{made['id']}/send-draft", key, {"recipients": [test_to]})
+                typer.echo(f"  Test sent to {test_to}")
+        except (RuntimeError, KeyError) as e:
+            typer.echo(f"Not handed over: {e}", err=True)
+            raise typer.Exit(1) from e
+        webbrowser.open("https://buttondown.com/emails")
+        typer.echo("  Nothing has gone to the list. Open the draft in Buttondown, look at it, and press send.")
+    else:
+        if not copy_plain(body):
+            typer.echo("Could not copy to the clipboard.", err=True)
+            raise typer.Exit(1)
+        webbrowser.open(EDITOR)
+        typer.echo(f"\nNo API key in the Keychain item '{KEYCHAIN}', so the letter is copied as Markdown.")
+        typer.echo(f"In Buttondown, start a new email and paste.\n  Subject:     {letter.title}")
+        typer.echo(f"  Description: {letter.subtitle}")
+    typer.echo(f"  Links to your blog are tagged: utm_campaign={campaign}")
+    for image in missing:
         typer.echo(f"  Add this picture by hand: {letter.path.parent / image}")
-    typer.echo("Keep the title as it is: `letter sync` finds the sent letter by its title.")
+    typer.echo("Keep the subject as it is: `letter sync` finds the sent letter by its title.")
 
 
-def parse_sitemap(xml: str) -> dict[str, date]:
-    """{page address: date} for every sent letter."""
+def parse_feed(xml: str) -> tuple[dict[str, date], dict[str, str]]:
+    """({page address: date}, {page address: title}) for every letter in Buttondown's archive feed."""
     pages: dict[str, date] = {}
-    for url in ET.fromstring(xml).iterfind("s:url", SITEMAP_NS):
-        loc = (url.findtext("s:loc", "", SITEMAP_NS) or "").strip()
-        day = (url.findtext("s:lastmod", "", SITEMAP_NS) or "").strip()[:10]
-        if "/p/" in loc and day:
-            pages[loc] = date.fromisoformat(day)
-    return pages
+    titles: dict[str, str] = {}
+    for item in ET.fromstring(xml).iterfind("channel/item"):
+        loc = (item.findtext("link") or "").strip()
+        when = (item.findtext("pubDate") or "").strip()
+        if "/archive/" in loc and when:
+            pages[loc] = parsedate_to_datetime(when).astimezone().date()
+            titles[loc] = (item.findtext("title") or "").strip()
+    return pages, titles
 
 
-def sync_letters(root: Path, pages: dict[str, date], dry_run: bool, keep: Callable[[Path, str], object]) -> list[str]:
+def elsewhere(letter: Letter, url: str) -> bool:
+    """True when the note has no page address, or one on another service than `url` (the old beehiiv pages)."""
+    return urlsplit(letter.canonical_url).hostname != urlsplit(url).hostname
+
+
+def sync_letters(
+    root: Path,
+    pages: dict[str, date],
+    dry_run: bool,
+    keep: Callable[[Path, str], object],
+    titles: dict[str, str] | None = None,
+) -> list[str]:
     """Mark sent letters published and file them in issues/. Returns what was done or needs a look.
 
-    A page is matched by the note's canonical_url if it has one, otherwise by its title.
+    A page is matched by the note's canonical_url, otherwise by its title. A note that still points to
+    the letter's old page on another service gets the new address.
     """
     notes = letters(root)
     out: list[str] = []
     for url, day in sorted(pages.items(), key=lambda p: p[1]):
-        slug = url.rstrip("/").rsplit("/", 1)[-1]
+        slug = slugify((titles or {}).get(url, "")) or url.rstrip("/").rsplit("/", 1)[-1]
         hits = [x for x in notes if x.canonical_url.rstrip("/") == url.rstrip("/")]
-        hits = hits or [x for x in notes if not x.canonical_url and slugify(x.title) == slug]
+        hits = hits or [x for x in notes if elsewhere(x, url) and slugify(x.title) == slug]
         if not hits:
             if day >= FIRST_LETTER:
                 out.append(f"LOOK: {url} is live but no letter has that title. Put it in the note's canonical_url.")
@@ -325,7 +406,7 @@ def sync_letters(root: Path, pages: dict[str, date], dry_run: bool, keep: Callab
             changes["status"] = "published"
         if not letter.published_date:
             changes["published_date"] = day.isoformat()
-        if not letter.canonical_url:
+        if elsewhere(letter, url):
             changes["canonical_url"] = url
 
         folder = letter.path.parent
@@ -363,14 +444,14 @@ def sync(
     dry_run: Annotated[bool, dry_run_option()] = False,
     quiet: Annotated[bool, typer.Option("--no-notify", help="Do not show a macOS notification")] = False,
 ) -> None:
-    """Find letters that beehiiv has sent, mark them published, and move them to issues/."""
+    """Find letters that Buttondown has sent, mark them published, and move them to issues/."""
     site = get_setting(TOOL, "newsletter_site", default=SITE)
     with timed_run(TOOL, None, source_location=site) as run:
-        pages = parse_sitemap(fetch_url(f"{site}/sitemap.xml"))
+        pages, titles = parse_feed(fetch_url(f"{site}/rss"))
         if not pages:
-            typer.echo("The sitemap lists no letters, so nothing was changed.", err=True)
+            typer.echo("The feed lists no letters, so nothing was changed.", err=True)
             raise typer.Exit(1)
-        lines = sync_letters(newsletter_dir(), pages, dry_run, save)
+        lines = sync_letters(newsletter_dir(), pages, dry_run, save, titles)
         run.item_count = len(lines)
     for line in lines:
         typer.echo(line)

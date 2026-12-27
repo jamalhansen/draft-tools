@@ -195,7 +195,7 @@ def test_sync_files_the_letter_not_the_post(vault):
     source = post(vault, "newer")
     runner.invoke(letter.app, ["from-post"])
     before = source.read_text()
-    pages = {"https://jamalhansen.beehiiv.com/p/newer-a-test": date(2026, 12, 28)}
+    pages = {"https://buttondown.com/wronginpublic/archive/newer-a-test/": date(2026, 12, 28)}
     out = letter.sync_letters(vault / "newsletter", pages, False, lambda path, text: path.write_text(text))
     assert len(out) == 1 and source.read_text() == before
     assert (vault / "newsletter/issues/2026-12-28-letter-newer/letter-newer.md").exists()

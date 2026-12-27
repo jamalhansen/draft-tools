@@ -51,8 +51,8 @@ sentences by topic (phi4, which `@best` picks, assigned them in order).
 | `letter from-post [name]` | Starts the week's letter from a published post. |
 | `letter check [name]` | The same for a newsletter letter, plus length, sign-off and a closing question. |
 | `letter preview [name]` | The letter in the browser. |
-| `letter publish [name]` | Checks it, copies it with its formatting and opens beehiiv. You paste and press send. |
-| `letter sync` | Reads the public beehiiv sitemap; sent letters become `published` and move to `newsletter/issues/`. |
+| `letter publish [name]` | Checks it and makes a draft in Buttondown through its API (key in the Keychain item `buttondown`, or `BUTTONDOWN_API_KEY`). `--test-to you@example.com` also sends the draft there. It never sends to the list: you press send in Buttondown. With no key it copies the Markdown and opens a new email to paste into. |
+| `letter sync` | Reads Buttondown's public archive feed; sent letters become `published` and move to `newsletter/issues/`. A note that still points to the old beehiiv page gets the Buttondown address. |
 | `draft tidy` | Moves the working files of published posts and letters to `archive/working-files/`, whole. |
 
 Links to jamalhansen.com are tagged on the way out (`utm_source=newsletter`, `utm_medium=email`, and the letter's file name
@@ -81,7 +81,7 @@ These only point. Nothing is rewritten and none of it blocks publishing.
 
 The wording rules are [Vale](https://vale.sh) patterns in `src/draft_tools/vale/styles/` (`brew install vale`), plus the
 phrases in Contexta's `ops/banned-phrases.txt`. STOP lines block publishing: working notes, bracketed words, starter
-prompts, and in letters anything beehiiv cannot show. The rest are for a look. The ready-made Vale styles are off on
+prompts, and in letters anything an email cannot show. The rest are for a look. The ready-made Vale styles are off on
 purpose: they raised 2,311 alerts on 24 published posts.
 
-If a title was changed in beehiiv, `letter sync` says so; put the page address in the note's `canonical_url`.
+If a subject was changed in Buttondown, `letter sync` says so; put the page address in the note's `canonical_url`.
