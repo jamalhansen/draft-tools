@@ -63,10 +63,13 @@ as `utm_campaign`), so Plausible shows which letter sent a visitor. The note its
 ### from-post
 
 With no name it takes the newest post published in the last seven days and lists the others; a name (part of the title or
-slug) picks any published post, however old. It writes `newsletter/starters/letter-<slug>/letter-<slug>.md` with the post
-under its cover picture, links and images pointed at jamalhansen.com (image names are read from the site repo,
-`site_repo` setting, default `~/projects/jamalhansen.com`), a link to the post, and two placeholders for your own
-words: three opening lines and a question to reply to. `letter check` stops while either is there. It will not write a
+slug) picks any published post, however old. It writes `newsletter/starters/letter-<slug>/letter-<slug>.md` with an embed of
+the post (`![[post]]`, which Obsidian shows in place) and two placeholders for your own words: three opening lines and a
+question to reply to. The post is not copied: `letter check`, `preview` and `publish` read it when they run and put it
+where the embed is, under its cover picture, with links and images pointed at jamalhansen.com (image names are read from
+the site repo, `site_repo` setting, default `~/projects/jamalhansen.com`) and a link to the post. So the email always has
+the post as it is now. To change the post's words for one email only, replace the embed with the text. A letter written
+before 2026-12-27 holds a full copy and works as before. `letter check` stops while either is there. It will not write a
 second letter for the same post, and `--dry-run` prints instead of writing. Because the letter carries the whole post, the
 length warning is off for it.
 

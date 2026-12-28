@@ -29,9 +29,9 @@ from local_first_common.tracking import timed_run
 from markdown_it import MarkdownIt
 
 from . import social as bluesky
-from .from_post import Post, _outside_code, letter_note, published_posts, this_week
+from .from_post import Post, _outside_code, letter_note, post_block, published_posts, this_week
 from .outline import parse_note, set_frontmatter_value
-from .prose import TOOL, CheckError, check_text, report
+from .prose import TOOL, CheckError, Finding, check_text, report
 from .save import save
 
 VAULT = "~/vaults/BrainSync"
@@ -50,6 +50,7 @@ IMAGE = re.compile(r"!\[[^\]\n]*\]\((?!https?:)([^)\n]+)\)")
 INLINE_LINK = re.compile(r"(?<!!)(\[[^\]\n]*\]\()([^)\s]+)(\))")
 LIST_START = re.compile(r"(?:[-*+]|1[.)])[ \t]+\S")
 FENCE_MARK = re.compile(r" {0,3}(`{3,}|~{3,})")
+POST_EMBED = re.compile(r"^!\[\[([^\]|#\n]+)\]\][ \t]*$", re.MULTILINE)
 LINK_DEFINITION = re.compile(r"^(\[[^\]\n]+\]:[ \t]+)(\S+)", re.MULTILINE)
 
 PAGE = """<!doctype html><meta charset="utf-8"><base href="{base}"><title>{title}</title>
@@ -135,10 +136,44 @@ def find_letter(name: str | None) -> Letter:
     raise typer.Exit(2)
 
 
+def whole(text: str) -> tuple[str, int, int]:
+    """The note's text with its embedded post written out, as the email will have it.
+
+    Also the embed's line in the note and how many lines writing it out added, both 0 when the note
+    embeds no published post. An embed of anything else is left as it is, and `letter check` stops on it.
+    """
+    if not POST_EMBED.search(text):
+        return text, 0, 0
+    posts = {p.path.stem: p for p in published_posts(blog_dir(), BLOG)}
+    hit = next((m for m in POST_EMBED.finditer(text) if m[1].strip() in posts), None)
+    if hit is None:
+        return text, 0, 0
+    block = post_block(posts[hit[1].strip()], BLOG, site_content())
+    return text[: hit.start()] + block + text[hit.end() :], text.count("\n", 0, hit.start()) + 1, block.count("\n")
+
+
+def letter_text(letter: Letter) -> str:
+    return whole(letter.path.read_text(encoding="utf-8"))[0]
+
+
+def note_lines(findings: list[Finding], at: int, added: int) -> list[Finding]:
+    """Findings numbered by the note's own lines: one inside the embedded post is given the embed's line."""
+    out: list[Finding] = []
+    for f in findings:
+        if at and at <= f.line <= at + added:
+            f = Finding(at, f.level, f"in the post: {f.message}")
+        elif at and f.line > at + added:
+            f = Finding(f.line - added, f.level, f.message)
+        if f not in out:
+            out.append(f)
+    return out
+
+
 def checked(letter: Letter) -> bool:
     """Print the check. True when nothing blocks sending."""
     try:
-        text, blocked = report(letter.title, check_text(letter.path.read_text(encoding="utf-8"), "letter"))
+        full, at, added = whole(letter.path.read_text(encoding="utf-8"))
+        text, blocked = report(letter.title, note_lines(check_text(full, "letter"), at, added))
     except CheckError as e:
         typer.echo(f"Not checked: {e}", err=True)
         raise typer.Exit(2) from e
@@ -166,7 +201,7 @@ def tag_link(href: str, campaign: str) -> str:
 def render(letter: Letter, *, tagged: bool = True) -> tuple[str, str]:
     """The letter's body as HTML with its blog links tagged, and the Markdown it came from, unchanged."""
     campaign = slugify(letter.path.stem) if tagged else ""
-    body = parse_frontmatter_text(letter.path.read_text(encoding="utf-8"))[1].strip() + "\n"
+    body = parse_frontmatter_text(letter_text(letter))[1].strip() + "\n"
     md = MarkdownIt("commonmark").enable("table")
     tokens = md.parse(body)
     for token in (child for t in tokens for child in t.children or []):
@@ -367,7 +402,7 @@ def from_post_cmd(
     if existing or path.exists():
         typer.echo(f"Not written: there is already a letter for this post: {(existing or [path])[0]}", err=True)
         raise typer.Exit(1)
-    text = letter_note(post, BLOG, today, site_content())
+    text = letter_note(post, today)
     if post.day > today:
         typer.echo(f"Note: the post is dated {post.day}, so its page may not be live yet.")
     if not post.description:
@@ -462,7 +497,7 @@ def publish(
         typer.echo("Not handed over. Fix the STOP lines first.", err=True)
         raise typer.Exit(1)
     campaign = slugify(letter.path.stem)
-    plain = parse_frontmatter_text(letter.path.read_text(encoding="utf-8"))[1].strip() + "\n"
+    plain = parse_frontmatter_text(letter_text(letter))[1].strip() + "\n"
     body = space_lists(tag_markdown(plain, campaign))
     missing = IMAGE.findall(plain)
     if key:

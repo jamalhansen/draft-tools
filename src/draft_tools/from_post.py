@@ -1,6 +1,7 @@
 """Turn a published blog post into the starting note for that week's letter.
 
-The post's words are carried over with its links made absolute. The owner's words are never
+The note embeds the post instead of copying it, so there is one copy of the post's words. When a letter
+command runs, the embed becomes the post with its links made absolute. The owner's words are never
 written here: where they belong there is a placeholder that `letter check` stops on.
 """
 
@@ -181,12 +182,20 @@ def email_body(post: Post, site: str, content: Path | None = None) -> str:
     return re.sub(r"\n{3,}", "\n\n", _outside_code(post.body, change)).strip()
 
 
-def letter_note(post: Post, site: str, today: date, content: Path | None = None) -> str:
-    """The whole letter note: frontmatter, two placeholders around the post, and the sign-off."""
+def post_block(post: Post, site: str, content: Path | None = None) -> str:
+    """What stands in the email where the letter note embeds the post: cover, the post, a link to it."""
     cover = ""
     if post.cover:
         alt = post.cover_alt.replace("[", "(").replace("]", ")")
         cover = f"![{alt}]({_absolute(post.cover, post, site, content, image=True)})\n\n"
+    return f"{cover}{email_body(post, site, content)}\n\n[Read this on the site]({post.url})"
+
+
+def letter_note(post: Post, today: date) -> str:
+    """The whole letter note: frontmatter, two placeholders around an embed of the post, and the sign-off.
+
+    The post is not copied. Obsidian shows it in place, and the letter commands read it when they run.
+    """
     # JSON strings are valid YAML, so quotes and colons in a title need no care.
     fields = {
         "title": json.dumps(post.title, ensure_ascii=False),
@@ -199,8 +208,4 @@ def letter_note(post: Post, site: str, today: date, content: Path | None = None)
         "from_post": post.slug,
     }
     head = "".join(f"{key}: {value}".rstrip() + "\n" for key, value in fields.items())
-    return (
-        f"---\n{head}tags:\n- newsletter\n---\n"
-        f"{OPENING}\n\n{cover}{email_body(post, site, content)}\n\n"
-        f"[Read this on the site]({post.url})\n\n{QUESTION}\n\n-Jamal\n"
-    )
+    return f"---\n{head}tags:\n- newsletter\n---\n{OPENING}\n\n![[{post.path.stem}]]\n\n{QUESTION}\n\n-Jamal\n"

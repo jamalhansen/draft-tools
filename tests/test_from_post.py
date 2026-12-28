@@ -91,7 +91,9 @@ def test_the_note_is_a_letter_with_placeholders_only(vault):
     fm, body = parse_frontmatter_text(path.read_text())
     assert fm["title"] == "Newer: a test" and fm["subtitle"] == "About it."
     assert (fm["status"], fm["from_post"], fm["canonical_url"]) == ("draft", "newer", "")
-    assert body.strip() == (
+    assert body.strip() == f"{OPENING}\n\n![[newer]]\n\n{QUESTION}\n\n-Jamal"
+    sent = parse_frontmatter_text(letter.letter_text(letter.find_letter("newer")))[1]
+    assert sent.strip() == (
         f"{OPENING}\n\n![A (goose)]({SITE}/blog/newer/cover.jpg)\n\nWords of the post.\n\n"
         f"[Read this on the site]({SITE}/blog/newer/)\n\n{QUESTION}\n\n-Jamal"
     )
@@ -199,3 +201,30 @@ def test_sync_files_the_letter_not_the_post(vault):
     out = letter.sync_letters(vault / "newsletter", pages, False, lambda path, text: path.write_text(text))
     assert len(out) == 1 and source.read_text() == before
     assert (vault / "newsletter/issues/2026-12-28-letter-newer/letter-newer.md").exists()
+
+
+def test_findings_keep_the_notes_own_line_numbers():
+    found = [
+        prose.Finding(3, "warning", "a"),
+        prose.Finding(7, "error", "b"),
+        prose.Finding(8, "error", "b"),
+        prose.Finding(40, "error", "c"),
+    ]
+    assert letter.note_lines(found, 5, 30) == [
+        prose.Finding(3, "warning", "a"),
+        prose.Finding(5, "error", "in the post: b"),
+        prose.Finding(10, "error", "c"),
+    ]
+    assert letter.note_lines(found, 0, 0) == found
+
+
+@needs_vale
+def test_an_embed_that_is_not_a_published_post_stops_the_letter(vault):
+    post(vault, "newer")
+    runner.invoke(letter.app, ["from-post"])
+    path = letter_path(vault, "newer")
+    path.write_text(path.read_text().replace(OPENING, "Hi.").replace(QUESTION, "And you?"))
+    assert runner.invoke(letter.app, ["check"]).exit_code == 0
+    path.write_text(path.read_text().replace("![[newer]]", "![[gone]]"))
+    assert letter.whole(path.read_text())[1:] == (0, 0)
+    assert runner.invoke(letter.app, ["check"]).exit_code == 1
