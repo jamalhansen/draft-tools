@@ -29,7 +29,7 @@ from local_first_common.tracking import timed_run
 from markdown_it import MarkdownIt
 
 from . import social as bluesky
-from .from_post import Post, _outside_code, letter_note, post_block, published_posts, this_week
+from .from_post import Post, _outside_code, letter_note, post_block, published_posts, spoken_for_letter, this_week
 from .outline import parse_note, set_frontmatter_value
 from .prose import TOOL, CheckError, Finding, check_text, report
 from .save import save
@@ -402,7 +402,8 @@ def from_post_cmd(
     if existing or path.exists():
         typer.echo(f"Not written: there is already a letter for this post: {(existing or [path])[0]}", err=True)
         raise typer.Exit(1)
-    text = letter_note(post, today)
+    spoken = spoken_for_letter(path.with_name(f"{stem}-working.md"))
+    text = letter_note(post, today, spoken)
     if post.day > today:
         typer.echo(f"Note: the post is dated {post.day}, so its page may not be live yet.")
     if not post.description:
@@ -414,6 +415,8 @@ def from_post_cmd(
     with path.open("x", encoding="utf-8") as f:
         f.write(text)
     typer.echo(f"Wrote {path}\nFrom: {post.title} ({post.day})")
+    if spoken:
+        typer.echo("It includes what you said for this letter in the weekly recording.")
 
 
 NameArg = Annotated[str | None, typer.Argument(help="Part of the title, or a path. Leave out for your only draft.")]

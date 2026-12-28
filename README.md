@@ -68,7 +68,9 @@ the post (`![[post]]`, which Obsidian shows in place) and two placeholders for y
 question to reply to. The post is not copied: `letter check`, `preview` and `publish` read it when they run and put it
 where the embed is, under its cover picture, with links and images pointed at jamalhansen.com (image names are read from
 the site repo, `site_repo` setting, default `~/projects/jamalhansen.com`) and a link to the post. So the email always has
-the post as it is now. To change the post's words for one email only, replace the embed with the text. A letter written
+the post as it is now. If `letter-<slug>-working.md` is already in that folder with a `## For the letter` section (the queue
+job saves the weekly two-question recording there), those words go in a box under the first placeholder, word for word,
+and `letter check` stops until the box is deleted. To change the post's words for one email only, replace the embed with the text. A letter written
 before 2026-12-27 holds a full copy and works as before. `letter check` stops while either is there. It will not write a
 second letter for the same post, and `--dry-run` prints instead of writing. Because the letter carries the whole post, the
 length warning is off for it.

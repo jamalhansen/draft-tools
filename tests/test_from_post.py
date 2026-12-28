@@ -6,7 +6,16 @@ from test_letter import needs_vale
 from typer.testing import CliRunner
 
 from draft_tools import letter, prose
-from draft_tools.from_post import OPENING, QUESTION, _bundle_name, email_body, published_posts, this_week
+from draft_tools.from_post import (
+    OPENING,
+    QUESTION,
+    SPOKEN,
+    _bundle_name,
+    email_body,
+    published_posts,
+    spoken_for_letter,
+    this_week,
+)
 
 runner = CliRunner()
 SITE = "https://jamalhansen.com"
@@ -228,3 +237,29 @@ def test_an_embed_that_is_not_a_published_post_stops_the_letter(vault):
     path.write_text(path.read_text().replace("![[newer]]", "![[gone]]"))
     assert letter.whole(path.read_text())[1:] == (0, 0)
     assert runner.invoke(letter.app, ["check"]).exit_code == 1
+
+
+@needs_vale
+def test_words_spoken_for_the_letter_are_offered_and_still_stop_it(vault):
+    post(vault, "newer")
+    said = "*Recorded 2026-12-28.*\n\nWork is busy.\nWhat would you try?"
+    working = letter_path(vault, "newer").with_name("letter-newer-working.md")
+    working.parent.mkdir(parents=True)
+    working.write_text(f"---\nstatus: working\n---\n## For the letter\n\n{said}\n\n## Notes\n\nx\n")
+    result = runner.invoke(letter.app, ["from-post"])
+    assert result.exit_code == 0 and "what you said for this letter" in result.output
+    body = parse_frontmatter_text(letter_path(vault, "newer").read_text())[1]
+    assert (
+        f"{OPENING}\n> {SPOKEN}\n> *Recorded 2026-12-28.*\n>\n> Work is busy.\n> What would you try?\n\n![[newer]]"
+        in body
+    )
+    assert "## Notes" not in body
+    letter_path(vault, "newer").write_text(letter_path(vault, "newer").read_text().replace(QUESTION, "And you?"))
+    assert runner.invoke(letter.app, ["check"]).exit_code == 1  # the box is still there
+
+
+def test_no_recording_no_box(vault):
+    post(vault, "newer")
+    assert spoken_for_letter(vault / "nowhere-working.md") == ""
+    runner.invoke(letter.app, ["from-post"])
+    assert SPOKEN not in letter_path(vault, "newer").read_text()

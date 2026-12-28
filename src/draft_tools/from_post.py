@@ -23,6 +23,8 @@ WEEK = 7
 # A todo callout is already a STOP line in vale/styles/Leftovers, so no rule of its own is needed.
 OPENING = "> [!todo] Replace this line with three lines of your own."
 QUESTION = "> [!todo] Replace this line with one question to reply to."
+SPOKEN = "What you said for this letter, word for word. Use it for the opening and the question, then delete this box:"
+FOR_LETTER = re.compile(r"^## For the letter[^\n]*\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
 
 CODE_SPAN = re.compile(r"(`[^`\n]*`)")
 COMMENT = re.compile(r"<!--.*?-->|%%.*?%%", re.DOTALL)
@@ -191,7 +193,18 @@ def post_block(post: Post, site: str, content: Path | None = None) -> str:
     return f"{cover}{email_body(post, site, content)}\n\n[Read this on the site]({post.url})"
 
 
-def letter_note(post: Post, today: date) -> str:
+def spoken_for_letter(working: Path) -> str:
+    """What he said for this week's letter: the `## For the letter` section of the letter's working file.
+
+    The queue job saves it there, word for word, from the weekly two-question recording. Empty when there is none.
+    """
+    if not working.is_file():
+        return ""
+    found = FOR_LETTER.search(working.read_text(encoding="utf-8"))
+    return found[1].strip() if found else ""
+
+
+def letter_note(post: Post, today: date, spoken: str = "") -> str:
     """The whole letter note: frontmatter, two placeholders around an embed of the post, and the sign-off.
 
     The post is not copied. Obsidian shows it in place, and the letter commands read it when they run.
@@ -208,4 +221,6 @@ def letter_note(post: Post, today: date) -> str:
         "from_post": post.slug,
     }
     head = "".join(f"{key}: {value}".rstrip() + "\n" for key, value in fields.items())
-    return f"---\n{head}tags:\n- newsletter\n---\n{OPENING}\n\n![[{post.path.stem}]]\n\n{QUESTION}\n\n-Jamal\n"
+    # His own words from the recording, inside the todo callout, so the letter cannot go out until he has used them.
+    said = "".join(f"> {line}".rstrip() + "\n" for line in [SPOKEN, *spoken.splitlines()]) if spoken else ""
+    return f"---\n{head}tags:\n- newsletter\n---\n{OPENING}\n{said}\n![[{post.path.stem}]]\n\n{QUESTION}\n\n-Jamal\n"
