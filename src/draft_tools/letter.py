@@ -13,11 +13,12 @@ import webbrowser
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import urljoin, urlsplit, urlunsplit
+from zoneinfo import ZoneInfo
 
 import typer
 from local_first_common.cli import dry_run_option
@@ -27,6 +28,7 @@ from local_first_common.obsidian import parse_frontmatter, parse_frontmatter_tex
 from local_first_common.tracking import timed_run
 from markdown_it import MarkdownIt
 
+from . import social as bluesky
 from .from_post import Post, _outside_code, letter_note, published_posts, this_week
 from .outline import parse_note, set_frontmatter_value
 from .prose import TOOL, CheckError, check_text, report
@@ -40,6 +42,9 @@ KEYCHAIN = "buttondown"  # the Keychain item that holds the API key; BUTTONDOWN_
 TEST_MAILBOX = "tldr-feed"  # the Keychain item whose account is the feed mailbox, where --test goes
 BLOG = "https://jamalhansen.com"
 SITE_REPO = "~/projects/jamalhansen.com"
+SEND_ZONE = "America/Chicago"
+SEND_TIME = "10:00"  # the letter goes out at this time, in SEND_ZONE
+SEND_WEEKDAY = 4  # Friday; Monday is 0
 FIRST_LETTER = date(2026, 3, 1)  # pages before this are the old SQL emails, which have no letter note
 IMAGE = re.compile(r"!\[[^\]\n]*\]\((?!https?:)([^)\n]+)\)")
 INLINE_LINK = re.compile(r"(?<!!)(\[[^\]\n]*\]\()([^)\s]+)(\))")
@@ -238,13 +243,13 @@ def test_mailbox() -> str:
     return match.group(1) if match else ""
 
 
-def call_api(url: str, key: str, data: dict) -> dict:
-    """POST to Buttondown. Raises RuntimeError with its answer when it says no."""
+def call_api(url: str, key: str, data: dict | None, method: str = "POST") -> dict:
+    """Ask Buttondown (POST unless told otherwise). Raises RuntimeError with its answer when it says no."""
     request = urllib.request.Request(
         url,
-        data=json.dumps(data).encode(),
+        data=None if data is None else json.dumps(data).encode(),
         headers={"Authorization": f"Token {key}", "Content-Type": "application/json"},
-        method="POST",
+        method=method,
     )
     try:
         with urllib.request.urlopen(request, timeout=30) as answer:
@@ -255,10 +260,73 @@ def call_api(url: str, key: str, data: dict) -> dict:
         raise RuntimeError(f"Could not reach Buttondown: {e.reason}") from e
 
 
+def source_post(letter: Letter) -> Post | None:
+    """The post this letter came from, or nothing."""
+    slug = str(parse_frontmatter(letter.path).get("from_post") or "")
+    return next((p for p in published_posts(blog_dir(), BLOG) if slug and p.slug == slug), None)
+
+
 def original_post(letter: Letter) -> str:
     """The address of the post this letter came from, or nothing."""
-    slug = str(parse_frontmatter(letter.path).get("from_post") or "")
-    return next((p.url for p in published_posts(blog_dir(), BLOG) if slug and p.slug == slug), "")
+    post = source_post(letter)
+    return post.url if post else ""
+
+
+def send_time(post_day: date | None, on: str | None, now: datetime) -> datetime:
+    """When a scheduled letter goes out: the day given, otherwise the first send day after the post's day.
+
+    Raises ValueError when there is no day to go by, or the time has passed.
+    """
+    zone = ZoneInfo(get_setting(TOOL, "send_zone", default=SEND_ZONE))
+    hour, minute = (int(x) for x in str(get_setting(TOOL, "send_time", default=SEND_TIME)).split(":"))
+    if on:
+        day = date.fromisoformat(on)
+    elif post_day:
+        weekday = int(get_setting(TOOL, "send_weekday", default=SEND_WEEKDAY))
+        day = post_day + timedelta(days=(weekday - post_day.weekday() - 1) % 7 + 1)
+    else:
+        raise ValueError("this letter did not start from a post, so give the day: --on YYYY-MM-DD")
+    when = datetime(day.year, day.month, day.day, hour, minute, tzinfo=zone)
+    if when <= now:
+        raise ValueError(f"{when:%A %Y-%m-%d %H:%M} has passed; give a later day with --on YYYY-MM-DD")
+    return when
+
+
+def scheduled_emails(key: str) -> list[dict]:
+    """Every email waiting in Buttondown with a send time."""
+    return list(call_api(f"{API}?status=scheduled", key, None, "GET").get("results") or [])
+
+
+def when_of(email: dict) -> datetime | None:
+    try:
+        when = datetime.fromisoformat(str(email.get("publish_date") or ""))
+    except ValueError:
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=UTC)
+
+
+def not_ready(emails: list[dict], now: datetime, loads: Callable[[str], bool], days: int = 2) -> list[str]:
+    """A line for each letter going out within `days` whose post or pictures on the blog do not load."""
+    out: list[str] = []
+    for email in emails:
+        when = when_of(email)
+        if when is None or not now <= when <= now + timedelta(days=days):
+            continue
+        body = str(email.get("body") or "")
+        urls = [str(email.get("canonical_url") or ""), *re.findall(r"!\[[^\]\n]*\]\(<?(https?://[^)>\s]+)", body)]
+        bad = [u for u in dict.fromkeys(urls) if u and urlsplit(u).hostname == urlsplit(BLOG).hostname and not loads(u)]
+        if bad:
+            local = when.astimezone(ZoneInfo(SEND_ZONE))
+            out.append(f"LOOK: '{email.get('subject')}' goes out {local:%A %H:%M} but does not load: {', '.join(bad)}")
+    return out
+
+
+def loads(url: str) -> bool:
+    try:
+        bluesky.request(url, timeout=20)
+    except RuntimeError:
+        return False
+    return True
 
 
 def find_post(name: str | None, today: date) -> Post:
@@ -351,8 +419,15 @@ def publish(
     test_to: Annotated[
         str | None, typer.Option("--test-to", help="Also send the draft to this address as a test.")
     ] = None,
+    schedule: Annotated[
+        bool,
+        typer.Option(
+            "--schedule", help="Schedule it to go to the list: the first Friday after its post, 10 AM Central."
+        ),
+    ] = False,
+    on: Annotated[str | None, typer.Option("--on", help="With --schedule: send on this day (YYYY-MM-DD).")] = None,
 ) -> None:
-    """Check the letter and put it in Buttondown as a draft. Sending to the list stays with you."""
+    """Check the letter and put it in Buttondown as a draft. With --schedule it goes to the list by itself."""
     letter = find_letter(name)
     if letter.status == "published":
         typer.echo(f"Already sent: {letter.canonical_url or letter.published_date}", err=True)
@@ -365,6 +440,21 @@ def publish(
             raise typer.Exit(1)
         recipients.append(mailbox)
     key = api_key()
+    when: datetime | None = None
+    if schedule or on:
+        if not key:
+            typer.echo(f"Not scheduled: that needs the API key in the Keychain item '{KEYCHAIN}'.", err=True)
+            raise typer.Exit(1)
+        post = source_post(letter)
+        try:
+            when = send_time(post.day if post else None, on, datetime.now().astimezone())
+            taken = [e for e in scheduled_emails(key) if (w := when_of(e)) and w.date() == when.astimezone(UTC).date()]
+        except (ValueError, RuntimeError) as e:
+            typer.echo(f"Not scheduled: {e}", err=True)
+            raise typer.Exit(1) from e
+        if taken:
+            typer.echo(f"Not scheduled: '{taken[0].get('subject')}' already goes out on {when:%A %Y-%m-%d}.", err=True)
+            raise typer.Exit(1)
     if recipients and not key:
         typer.echo(f"No test sent: that needs the API key in the Keychain item '{KEYCHAIN}'.", err=True)
         raise typer.Exit(1)
@@ -390,11 +480,18 @@ def publish(
             if recipients:
                 call_api(f"{API}/{made['id']}/send-draft", key, {"recipients": recipients})
                 typer.echo(f"  Test sent to {', '.join(recipients)}")
+            if when:
+                change = {"status": "scheduled", "publish_date": when.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
+                call_api(f"{API}/{made['id']}", key, change, "PATCH")
         except (RuntimeError, KeyError) as e:
             typer.echo(f"Not handed over: {e}", err=True)
             raise typer.Exit(1) from e
         webbrowser.open("https://buttondown.com/emails")
-        typer.echo("  Nothing has gone to the list. Open the draft in Buttondown, look at it, and press send.")
+        if when:
+            typer.echo(f"  Scheduled: it goes to the list by itself on {when:%A %Y-%m-%d at %H:%M} ({when.tzname()}).")
+            typer.echo("  To stop it, open it in Buttondown and move it back to draft.")
+        else:
+            typer.echo("  Nothing has gone to the list. Open the draft in Buttondown, look at it, and press send.")
     else:
         if not copy_plain(body):
             typer.echo("Could not copy to the clipboard.", err=True)
@@ -407,6 +504,80 @@ def publish(
     for image in missing:
         typer.echo(f"  Add this picture by hand: {letter.path.parent / image}")
     typer.echo("Keep the subject as it is: `letter sync` finds the sent letter by its title.")
+
+
+def due_letter(today: date) -> Letter | None:
+    """The letter whose post came out most recently, today included."""
+    posts = {p.slug: p for p in published_posts(blog_dir(), BLOG) if p.day <= today}
+    hits = [(posts[slug].day, x) for x in letters(newsletter_dir()) if (slug := _from_post(x)) in posts]
+    return max(hits, key=lambda h: h[0])[1] if hits else None
+
+
+def _from_post(letter: Letter) -> str:
+    return str(parse_frontmatter(letter.path).get("from_post") or "")
+
+
+@app.command()
+def social(
+    name: NameArg = None,
+    text: Annotated[str | None, typer.Option("--text", help="Your own words, instead of the closing question.")] = None,
+    description: Annotated[
+        bool, typer.Option("--description", help="Use the post's description instead of the closing question.")
+    ] = False,
+    yes: Annotated[bool, typer.Option("--yes", help="Post without asking, and skip the LinkedIn copy.")] = False,
+    dry_run: Annotated[bool, dry_run_option()] = False,
+) -> None:
+    """Post the letter's closing question and its post's link to Bluesky, and copy the same for LinkedIn."""
+    today = datetime.now().astimezone().date()
+    letter = find_letter(name) if name else due_letter(today)
+    post = source_post(letter) if letter else None
+    if letter is None or post is None:
+        typer.echo("Nothing to post: no letter that started from a published post.")
+        raise typer.Exit(0 if not name else 1)
+    if post.day > today:
+        typer.echo(f"Not posted: {post.title} is dated {post.day}, so it is not out yet.", err=True)
+        raise typer.Exit(1)
+    body = parse_frontmatter_text(letter.path.read_text(encoding="utf-8"))[1]
+    words = (text or (letter.subtitle if description else bluesky.closing_question(body))).strip()
+    if not words:
+        typer.echo("Not posted: the letter has no closing question yet. Write it, or pass --text.", err=True)
+        raise typer.Exit(1)
+    message = bluesky.post_text(words, post.url)
+    if len(message) > bluesky.LIMIT:
+        typer.echo(f"Not posted: {len(message)} characters, and Bluesky takes {bluesky.LIMIT}. Pass --text.", err=True)
+        raise typer.Exit(1)
+    handle, password = bluesky.credentials()
+    wanted = get_setting(TOOL, "bluesky_handle", default=bluesky.HANDLE)
+    try:
+        page = bluesky.request(post.url).decode(errors="replace")
+        if bluesky.already_posted(post.url, bluesky.recent_feed(wanted)):
+            typer.echo(f"Already on Bluesky: {post.url}")
+            return
+        card = bluesky.page_card(post.url, page)
+        typer.echo(f"{message}\n\n  [card: {card.title or post.title}]")
+        if dry_run:
+            return
+        if handle != wanted or not password:
+            typer.echo(f"Not posted: no Bluesky login for {wanted} (found: {handle or 'none'}).", err=True)
+            raise typer.Exit(1)
+        if not yes and not typer.confirm(f"Post this to {handle}?"):
+            raise typer.Exit(1)
+        picture: bytes | None = None
+        if card.image:
+            try:
+                picture = bluesky.request(card.image)
+            except RuntimeError:
+                picture = None
+        if picture and len(picture) > bluesky.THUMB_BYTES:
+            picture = None
+        made = bluesky.record(words, post.url, post.slug, card, None, datetime.now().astimezone())
+        where = bluesky.send(made, picture, bluesky.image_type(card.image), handle, password)
+    except (RuntimeError, KeyError) as e:
+        typer.echo(f"Not posted: {e}", err=True)
+        raise typer.Exit(1) from e
+    typer.echo(f"Posted: {where}" + ("" if picture else "  (no picture on the card)"))
+    if not yes and copy_plain(f"{words}\n\n{bluesky.tagged(post.url, 'linkedin', post.slug)}"):
+        typer.echo("Copied for LinkedIn: start a post there and paste.")
 
 
 def parse_feed(xml: str) -> tuple[dict[str, date], dict[str, str]]:
@@ -504,6 +675,11 @@ def sync(
             typer.echo("The feed lists no letters, so nothing was changed.", err=True)
             raise typer.Exit(1)
         lines = sync_letters(newsletter_dir(), pages, dry_run, save, titles)
+        if key := api_key():
+            try:
+                lines += not_ready(scheduled_emails(key), datetime.now().astimezone(), loads)
+            except RuntimeError as e:
+                typer.echo(f"Scheduled letters not checked: {e}", err=True)
         run.item_count = len(lines)
     for line in lines:
         typer.echo(line)

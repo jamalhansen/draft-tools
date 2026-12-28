@@ -1,5 +1,5 @@
 import shutil
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
@@ -204,6 +204,30 @@ def test_publish_makes_a_draft_and_never_sends_to_the_list(root, monkeypatch):
 
     monkeypatch.setattr(letter, "call_api", no)
     assert runner.invoke(letter.app, ["publish"]).exit_code == 1
+
+
+@needs_vale
+def test_publish_schedules_only_when_asked_and_the_day_is_free(root, monkeypatch):
+    calls = []
+    waiting: list[dict] = []
+    when = datetime(2027, 1, 8, 16, tzinfo=UTC)
+    monkeypatch.setattr(letter, "api_key", lambda: "k")
+    monkeypatch.setattr(letter, "call_api", lambda *a: calls.append((a[0], *a[2:])) or {"id": "em_1"})
+    monkeypatch.setattr(letter, "scheduled_emails", lambda key: waiting)
+    monkeypatch.setattr(letter, "send_time", lambda post_day, on, now: when)
+    monkeypatch.setattr(letter.webbrowser, "open", lambda _: True)
+    add(root, "been-quiet", note(body="## Hi\n\nOK?\n\n-Jamal\n"))
+    result = runner.invoke(letter.app, ["publish", "--schedule", "--test-to", "me@example.com"])
+    assert result.exit_code == 0 and "goes to the list by itself" in result.output
+    assert calls[0][1]["status"] == "draft" and calls[1][0].endswith("/send-draft")
+    assert calls[2] == (f"{letter.API}/em_1", {"status": "scheduled", "publish_date": "2027-01-08T16:00:00Z"}, "PATCH")
+
+    calls.clear()
+    waiting.append({"subject": "Other", "publish_date": "2027-01-08T16:00:00Z"})
+    result = runner.invoke(letter.app, ["publish", "--schedule"])
+    assert result.exit_code == 1 and "already goes out" in result.output and calls == []
+    monkeypatch.setattr(letter, "api_key", lambda: "")
+    assert runner.invoke(letter.app, ["publish", "--on", "2027-01-08"]).exit_code == 1
 
 
 @pytest.mark.parametrize(("key", "mailbox"), [("", "feed@example.com"), ("k", "")])
