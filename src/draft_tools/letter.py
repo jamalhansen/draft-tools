@@ -625,9 +625,13 @@ def parse_feed(xml: str) -> tuple[dict[str, date], dict[str, str]]:
     for item in ET.fromstring(xml).iterfind("channel/item"):
         loc = (item.findtext("link") or "").strip()
         when = (item.findtext("pubDate") or "").strip()
+        title = (item.findtext("title") or "").strip()
+        if loc.startswith(f"{BLOG}/") and title:
+            # A letter that carries a post has the post's address as its canonical one, and the feed shows that.
+            loc = f"{SITE}/archive/{slugify(title)}/"
         if "/archive/" in loc and when:
             pages[loc] = parsedate_to_datetime(when).astimezone().date()
-            titles[loc] = (item.findtext("title") or "").strip()
+            titles[loc] = title
     return pages, titles
 
 

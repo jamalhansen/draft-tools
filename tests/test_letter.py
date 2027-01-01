@@ -319,6 +319,16 @@ def test_parse_feed():
     assert titles == {f"{SITE}/archive/hi-there/": "Hi there"}
 
 
+def test_parse_feed_gives_a_letter_that_carries_a_post_its_buttondown_page():
+    xml = (
+        "<rss><channel><item><title>Where Do the Seniors Come From?</title>"
+        f"<link>{letter.BLOG}/blog/where-do-the-seniors-come-from/</link>"
+        "<pubDate>Fri, 01 Jan 2027 16:00:00 +0000</pubDate></item></channel></rss>"
+    )
+    page = f"{SITE}/archive/where-do-the-seniors-come-from/"
+    assert letter.parse_feed(xml) == ({page: date(2027, 1, 1)}, {page: "Where Do the Seniors Come From?"})
+
+
 def test_sync_matches_by_title_and_replaces_an_old_page_address(root):
     old = "https://jamalhansen.beehiiv.com/p/i-ve-been-quiet"
     path = add(root, "Issue 001", note(status="published", published_date="2026-03-02", canonical_url=old), where=".")
